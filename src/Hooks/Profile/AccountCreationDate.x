@@ -8,77 +8,56 @@
 @interface T1ProfileUserInfoView : UIView
 - (NSDate*)createdDate;
 - (id)createdDateButton;
-- (void)nfb_copyAccountCreationDate:(UIControl*)sender;
+- (void)nfb_copyAccountCreationDate:(id)sender;
 @end
 
-static char NFBDateCopyKey;
-
-// Preserve the host app's localized prefix and any text attributes. If its
-// private API or title structure changes, leave the original view untouched.
-static id NFBReplaceDateTitle(id title, NSString* oldDate, NSString* newDate) {
-    if (!oldDate.length || !newDate.length) return nil;
-    if ([title isKindOfClass:[NSString class]]) {
-        NSRange range = [title rangeOfString:oldDate];
-        if (range.location != NSNotFound)
-            return [title stringByReplacingCharactersInRange:range withString:newDate];
-    } else if ([title isKindOfClass:[NSAttributedString class]]) {
-        NSRange range = [[title string] rangeOfString:oldDate];
-        if (range.location != NSNotFound) {
-            NSMutableAttributedString* copy = [title mutableCopy];
-            [copy replaceCharactersInRange:range withString:newDate];
-            return [copy copy];
-        }
+// Use the same date formatter entry point as TwitDate. Do not affect the
+// host's other NSDate formatting methods. Disabled returns the original.
+%group NFBAccountCreationDateFormatter
+%hook NSDate
+- (NSString*)tfs_monthYearDateStringNoTime {
+    if ([BHTSettings boolForKey:@"account_creation_date_enabled"]) {
+        NSString* formatted = NFBFormatAccountCreationDate(self);
+        if (formatted.length) return formatted;
     }
-    return nil;
+    return %orig;
 }
+%end
+%end
 
-%group NFBAccountCreationDate
+// The host supplies the selector when constructing its own bulletpoint
+// button. It need not be a UIControl.
+%group NFBAccountCreationDateButton
 %hook T1ProfileUserInfoView
-
-- (void)_t1_refreshBulletpointButton:(id)button
-                          withTitle:(id)title
-                              image:(id)image
-                           linkable:(BOOL)linkable
-                      invisibleLink:(BOOL)invisibleLink
-                accessibilityFormat:(BOOL)accessibilityFormat {
-    if (![button isKindOfClass:[UIControl class]]) {
-        %orig;
-        return;
+- (id)_t1_buildBulletpointButtonWithLineBreakMode:(NSInteger)mode
+                         accessibilityIdentifier:(NSString*)identifier
+                                          action:(SEL)action {
+    if ([BHTSettings boolForKey:@"account_creation_date_enabled"] &&
+        [identifier isEqualToString:@"ProfileHeaderCreatedDate"]) {
+        return %orig(mode, identifier, @selector(nfb_copyAccountCreationDate:));
     }
-    UIControl* control = (UIControl*)button;
-    if ([self respondsToSelector:@selector(createdDateButton)] &&
-        ([self createdDateButton] == button ||
-         [control.accessibilityIdentifier isEqualToString:@"ProfileHeaderCreatedDate"])) {
-        [control removeTarget:self action:@selector(nfb_copyAccountCreationDate:)
-             forControlEvents:UIControlEventTouchUpInside];
-        objc_setAssociatedObject(control, &NFBDateCopyKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
-        if ([BHTSettings boolForKey:@"account_creation_date_enabled"] &&
-            [self respondsToSelector:@selector(createdDate)]) {
-            NSDate* date = [self createdDate];
-            if ([date isKindOfClass:[NSDate class]] &&
-                [date respondsToSelector:@selector(tfs_monthYearDateStringNoTime)]) {
-                NSString* formatted = NFBFormatAccountCreationDate(date);
-                id replacement = NFBReplaceDateTitle(title, [date tfs_monthYearDateStringNoTime], formatted);
-                if (replacement) {
-                    %orig(button, replacement, image, YES, YES, accessibilityFormat);
-                    objc_setAssociatedObject(control, &NFBDateCopyKey, formatted, OBJC_ASSOCIATION_COPY_NONATOMIC);
-                    [control addTarget:self action:@selector(nfb_copyAccountCreationDate:)
-                        forControlEvents:UIControlEventTouchUpInside];
-                    return;
-                }
-            }
-        }
-    }
-    %orig;
+    return %orig;
 }
 
 %new
-- (void)nfb_copyAccountCreationDate:(UIControl*)sender {
-    if (![BHTSettings boolForKey:@"account_creation_date_enabled"]) return;
-    NSString* date = objc_getAssociatedObject(sender, &NFBDateCopyKey);
-    UIViewController* presenter = topMostController();
-    if (!date.length || !presenter || !presenter.view.window ||
+- (void)nfb_copyAccountCreationDate:(id)sender {
+    if (![BHTSettings boolForKey:@"account_creation_date_enabled"] ||
+        ![self respondsToSelector:@selector(createdDate)]) return;
+    NSString* date = NFBFormatAccountCreationDate([self createdDate]);
+    if (!date.length) return;
+
+    // Walk the actual responder chain, not a potentially unrelated window.
+    UIViewController* presenter = nil;
+    for (UIResponder* responder = self; responder; responder = responder.nextResponder) {
+        if ([responder isKindOfClass:[UIViewController class]]) {
+            presenter = (UIViewController*)responder;
+            break;
+        }
+    }
+    if (!presenter) presenter = topMostController();
+    if (!presenter || !presenter.view.window || presenter.presentedViewController ||
         [presenter isKindOfClass:[UIAlertController class]]) return;
+
     BHTBundle* bundle = [BHTBundle sharedBundle];
     UIAlertController* alert = [UIAlertController
         alertControllerWithTitle:[bundle localizedStringForKey:@"ACCOUNT_CREATION_DATE_COPY_TITLE"]
@@ -92,21 +71,47 @@ static id NFBReplaceDateTitle(id title, NSString* oldDate, NSString* newDate) {
     }]];
     [presenter presentViewController:alert animated:YES completion:nil];
 }
+%end
+%end
 
+%group NFBAccountCreationDateLink
+%hook T1ProfileUserInfoView
+- (void)_t1_refreshBulletpointButton:(id)button
+                          withTitle:(id)title
+                              image:(id)image
+                           linkable:(BOOL)linkable
+                      invisibleLink:(BOOL)invisibleLink
+                accessibilityFormat:(BOOL)accessibilityFormat {
+    if ([BHTSettings boolForKey:@"account_creation_date_enabled"] &&
+        [self respondsToSelector:@selector(createdDateButton)] &&
+        [button isEqual:[self createdDateButton]]) {
+        %orig(button, title, image, YES, YES, accessibilityFormat);
+        return;
+    }
+    %orig;
+}
 %end
 %end
+
+// Install each hook independently, so a changed button API does not disable
+// the formatter. The selectors and argument counts match the original tweak.
+static BOOL NFBHasDateMethod(Class cls, SEL selector, unsigned int count) {
+    Method method = cls ? class_getInstanceMethod(cls, selector) : NULL;
+    return method && method_getNumberOfArguments(method) == count;
+}
 
 %ctor {
-    Class cls = objc_getClass("T1ProfileUserInfoView");
-    SEL selector = NSSelectorFromString(@"_t1_refreshBulletpointButton:withTitle:image:linkable:invisibleLink:accessibilityFormat:");
-    Method method = cls ? class_getInstanceMethod(cls, selector) : NULL;
-    if (!method || method_getNumberOfArguments(method) != 8) return;
-    char type[32];
-    method_getReturnType(method, type, sizeof(type));
-    if (type[0] != 'v') return;
-    for (unsigned int i = 2; i <= 7; i++) {
-        method_getArgumentType(method, i, type, sizeof(type));
-        if (i <= 4 ? type[0] != '@' : (type[0] != 'B' && type[0] != 'c')) return;
+    Class dateClass = objc_getClass("NSDate");
+    Class profileClass = objc_getClass("T1ProfileUserInfoView");
+    if (NFBHasDateMethod(dateClass, @selector(tfs_monthYearDateStringNoTime), 2)) {
+        %init(NFBAccountCreationDateFormatter);
     }
-    %init(NFBAccountCreationDate);
+    if (NFBHasDateMethod(profileClass,
+        NSSelectorFromString(@"_t1_buildBulletpointButtonWithLineBreakMode:accessibilityIdentifier:action:"), 5)) {
+        %init(NFBAccountCreationDateButton);
+    }
+    if (NFBHasDateMethod(profileClass,
+        NSSelectorFromString(@"_t1_refreshBulletpointButton:withTitle:image:linkable:invisibleLink:accessibilityFormat:"), 8)) {
+        %init(NFBAccountCreationDateLink);
+    }
 }

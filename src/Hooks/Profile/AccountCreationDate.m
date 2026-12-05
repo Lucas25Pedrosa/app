@@ -5,10 +5,11 @@ NSString* NFBFormatAccountCreationDate(NSDate* date) {
     if (![date isKindOfClass:[NSDate class]]) return nil;
 
     NSDateFormatter* formatter = [[NSDateFormatter alloc] init];
-    formatter.locale = [NSLocale autoupdatingCurrentLocale];
+    NSInteger dateFormat = [BHTSettings integerForKey:@"account_creation_date_format"];
+    formatter.locale = dateFormat == 3 ? [NSLocale autoupdatingCurrentLocale] : [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     formatter.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     formatter.timeZone = [NSTimeZone localTimeZone];
-    switch ([BHTSettings integerForKey:@"account_creation_date_format"]) {
+    switch (dateFormat) {
         case 1: formatter.dateFormat = @"MM/dd/yyyy"; break;
         case 2: formatter.dateFormat = @"yyyy-MM-dd"; break;
         case 3: formatter.dateStyle = NSDateFormatterLongStyle; break;
