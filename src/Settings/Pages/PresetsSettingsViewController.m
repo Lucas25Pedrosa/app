@@ -9,6 +9,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "Core/BHTBundle.h"
 #import "Core/BHTSettingsTransfer.h"
+#import "Hooks/WebCreateTweet/WebCreateTweet.h"
 #import "Headers/TWHeaders.h"
 
 // The picker's own mode property is deprecated, so the purpose is tagged on the
@@ -53,6 +54,19 @@ static NSString* const kPickerPurposeImport = @"import";
     UIDocumentPickerViewController* picker =
         [[UIDocumentPickerViewController alloc] initForExportingURLs:@[fileURL]
                                                               asCopy:YES];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)exportAuthDiagnostics:(NSDictionary*)sender {
+    NSURL* fileURL = BHTAuthDiagnosticsExportURL();
+    if (!fileURL) {
+        [self showAlertWithTitleKey:@"NFB_DIAGNOSTICS_EMPTY_TITLE"
+                            message:[[BHTBundle sharedBundle] localizedStringForKey:@"NFB_DIAGNOSTICS_EMPTY_MESSAGE"]];
+        return;
+    }
+    UIDocumentPickerViewController* picker =
+        [[UIDocumentPickerViewController alloc] initForExportingURLs:@[fileURL] asCopy:YES];
     picker.delegate = self;
     [self presentViewController:picker animated:YES completion:nil];
 }
