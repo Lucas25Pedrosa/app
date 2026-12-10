@@ -419,3 +419,7 @@
 "ACCOUNT_CREATION_DATE_12H" = "12-hour (2:35 PM)";
 "ACCOUNT_CREATION_DATE_COPY_TITLE" = "Copy date?";
 "ACCOUNT_CREATION_DATE_COPY" = "Copy";
+
+"NFB_DIAGNOSTICS_EXPORT_TITLE" = "Export authentication diagnostics";
+"NFB_DIAGNOSTICS_EMPTY_TITLE" = "No diagnostics available";
+"NFB_DIAGNOSTICS_EMPTY_MESSAGE" = "Attempt to post a tweet before exporting diagnostics.";
