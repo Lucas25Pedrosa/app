@@ -1,4 +1,5 @@
 #import "WebCreateTweetInternal.h"
+#include <stdarg.h>
 
 static const void* WebPostingUIDKey = &WebPostingUIDKey;
 static const void* CreateTweetWatcherKey = &CreateTweetWatcherKey;
