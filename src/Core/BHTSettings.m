@@ -487,6 +487,11 @@ static NSDictionary<NSString*, NSDictionary*>* BHTSettingsPages(void) {
                     },
                     @{
                         @"type": @"compactButton",
+                        @"titleKey": @"NFB_DIAGNOSTICS_EXPORT_TITLE",
+                        @"action": @"exportAuthDiagnostics:"
+                    },
+                    @{
+                        @"type": @"compactButton",
                         @"titleKey": @"SETTINGS_IMPORT_TITLE",
                         @"action": @"importSettings:"
                     },
