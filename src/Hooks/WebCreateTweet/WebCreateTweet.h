@@ -21,3 +21,6 @@ NSURLRequest* BHTPrepareCookieLoginLoad(WKWebView* webView, NSURLRequest* reques
 NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request);
 void BHTPrepareWebTaskForResume(NSURLSessionTask* task);
 void BHTWatchCreateTweetTask(id task, NSURLRequest* request);
+
+// Experimental diagnostics export; returns a private snapshot or nil.
+NSURL* BHTAuthDiagnosticsExportURL(void);
