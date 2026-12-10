@@ -193,6 +193,7 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request) {
 
     BOOL isCreateTweet = isCreateTweetURL(url);
     BOOL createTweetReroute = isCreateTweet && BHTNativeCreateTweetInterceptEnabled();
+    if (isCreateTweet) NSLog(@"[NFBAuthDiag] transform.enter reroute=%d", createTweetReroute);
 
     NSString* postingUserID = postingUserIDFromRequest(request);
     BOOL tonCredentialInjection = isTonMediaURL(url);
@@ -203,9 +204,11 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request) {
     BOOL cookieReplication = nativeOAuth && isCookieLoginUserID(postingUserID);
 
     if (!createTweetReroute && !cookieReplication && !tonCredentialInjection) {
+        if (isCreateTweet) NSLog(@"[NFBAuthDiag] transform.skip policy_disabled");
         return nil;
     }
     if (postingUserID.length == 0) {
+        if (isCreateTweet) NSLog(@"[NFBAuthDiag] transform.fail account_unavailable");
         return nil;
     }
 
@@ -218,6 +221,7 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request) {
 
     NSString *authToken = nil, *ct0 = nil;
     if (!BHTResolveWebCredentials(postingUserID, &authToken, &ct0)) {
+        if (isCreateTweet) NSLog(@"[NFBAuthDiag] transform.fail session_unavailable main_thread=%d", [NSThread isMainThread]);
         return nil;
     }
 
@@ -236,10 +240,12 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request) {
     if (token.length) {
         [outgoing setValue:token forHTTPHeaderField:@"x-client-transaction-id"];
     } else if (isCreateTweet) {
+        NSLog(@"[NFBAuthDiag] transform.fail request_preparation");
         return nil;
     }
 
     if (isCreateTweet) {
+        NSLog(@"[NFBAuthDiag] transform.success");
         objc_setAssociatedObject(outgoing, WebPostingUIDKey, postingUserID,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -272,6 +278,7 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request) {
     NSInteger code = [task.response isKindOfClass:[NSHTTPURLResponse class]]
                          ? [(NSHTTPURLResponse*)task.response statusCode]
                          : 0;
+    NSLog(@"[NFBAuthDiag] task.completed http=%ld", (long)code);
     // Only authentication failures invalidate CSRF. Rate limits and rejected tweet
     // contents should not force another session refresh. Ignore stale failures.
     if ((code == 401 || code == 403) && keepAlive.userID.length) {
@@ -282,7 +289,8 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request) {
 
 void BHTWatchCreateTweetTask(id task, NSURLRequest* request) {
     NSString* userID = objc_getAssociatedObject(request, WebPostingUIDKey);
-    if (![task isKindOfClass:[NSURLSessionTask class]] || userID.length == 0) {
+    if (![task isKindOfClass:[NSURLSessionTask class]] || !isCreateTweetURL(request.URL) ||
+        objc_getAssociatedObject(task, CreateTweetWatcherKey)) {
         return;
     }
     CreateTweetWatcher* watcher = [CreateTweetWatcher new];
@@ -294,6 +302,8 @@ void BHTWatchCreateTweetTask(id task, NSURLRequest* request) {
                   options:NSKeyValueObservingOptionNew
                   context:NULL];
     } @catch (__unused NSException* exception) {
+        objc_setAssociatedObject(task, CreateTweetWatcherKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSLog(@"[NFBAuthDiag] task.observer_unavailable");
     }
 }
 
@@ -309,6 +319,10 @@ static BOOL replaceTaskRequest(NSURLSessionTask* task, NSURLRequest* request) {
 
 void BHTPrepareWebTaskForResume(NSURLSessionTask* task) {
     NSURLRequest* request = task.currentRequest ?: task.originalRequest;
+    if (isCreateTweetURL(request.URL)) {
+        NSLog(@"[NFBAuthDiag] task.resume native_oauth=%d web_host=%d", requestUsesNativeOAuth(request), [request.URL.host.lowercaseString isEqualToString:@"x.com"]);
+        BHTWatchCreateTweetTask(task, request);
+    }
     BOOL tonMediaDownload = isTonMediaDownload(request);
     BOOL grokOAuthRequest = isGrokURL(request.URL) && requestUsesNativeOAuth(request);
     if (task.state == NSURLSessionTaskStateSuspended && (tonMediaDownload || grokOAuthRequest)) {
