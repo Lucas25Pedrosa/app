@@ -3,6 +3,67 @@
 static const void* WebPostingUIDKey = &WebPostingUIDKey;
 static const void* CreateTweetWatcherKey = &CreateTweetWatcherKey;
 
+// Experimental diagnostics: only fixed event labels and numeric flags/statuses.
+// No request contents, account identifiers, credentials, or headers are persisted.
+static dispatch_queue_t BHTAuthDiagnosticsQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.nfb.authdiagnostics", DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+
+static NSURL* BHTAuthDiagnosticsFileURL(void) {
+    NSURL* documents = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory
+                                                              inDomains:NSUserDomainMask].firstObject;
+    return [documents URLByAppendingPathComponent:@"NFB-Diagnostics.log"];
+}
+
+static void BHTAuthDiag(NSString* format, ...) NS_FORMAT_FUNCTION(1, 2);
+static void BHTAuthDiag(NSString* format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSString* message = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    NSLog(@"%@", message);
+    NSDate* date = [NSDate date];
+    dispatch_async(BHTAuthDiagnosticsQueue(), ^{
+        NSISO8601DateFormatter* formatter = [NSISO8601DateFormatter new];
+        NSString* line = [NSString stringWithFormat:@"%@ %@\n", [formatter stringFromDate:date], message];
+        NSData* record = [line dataUsingEncoding:NSUTF8StringEncoding];
+        NSURL* url = BHTAuthDiagnosticsFileURL();
+        if (!url || !record.length || record.length > 1024 * 1024) return;
+        NSDictionary* attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:url.path error:nil];
+        NSMutableData* data = [NSMutableData data];
+        // Start a new log at the cap; retain no oversized or rotated copies.
+        if ([attrs fileSize] <= 1024 * 1024 - record.length) {
+            NSData* previous = [NSData dataWithContentsOfURL:url options:0 error:nil];
+            if (previous.length <= 1024 * 1024 - record.length && previous.length) {
+                [data appendData:previous];
+            }
+        }
+        [data appendData:record];
+        NSError* error = nil;
+        if (![data writeToURL:url options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:&error]) {
+            NSLog(@"[NFBAuthDiag] log.write_failed");
+        }
+    });
+}
+
+NSURL* BHTAuthDiagnosticsExportURL(void) {
+    __block NSURL* snapshot = nil;
+    dispatch_sync(BHTAuthDiagnosticsQueue(), ^{
+        NSURL* source = BHTAuthDiagnosticsFileURL();
+        if (!source) return;
+        NSData* data = [NSData dataWithContentsOfURL:source options:0 error:nil];
+        if (!data.length || data.length > 1024 * 1024) return;
+        NSURL* destination = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"NFB-Diagnostics.log"]];
+        if ([data writeToURL:destination options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil]) snapshot = destination;
+    });
+    return snapshot;
+}
+
 // MARK: - Request transform
 
 static BOOL isCreateTweetURL(NSURL* url) {
@@ -193,7 +254,7 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request) {
 
     BOOL isCreateTweet = isCreateTweetURL(url);
     BOOL createTweetReroute = isCreateTweet && BHTNativeCreateTweetInterceptEnabled();
-    if (isCreateTweet) NSLog(@"[NFBAuthDiag] transform.enter reroute=%d", createTweetReroute);
+    if (isCreateTweet) BHTAuthDiag(@"[NFBAuthDiag] transform.enter reroute=%d", createTweetReroute);
 
     NSString* postingUserID = postingUserIDFromRequest(request);
     BOOL tonCredentialInjection = isTonMediaURL(url);
@@ -204,11 +265,11 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request) {
     BOOL cookieReplication = nativeOAuth && isCookieLoginUserID(postingUserID);
 
     if (!createTweetReroute && !cookieReplication && !tonCredentialInjection) {
-        if (isCreateTweet) NSLog(@"[NFBAuthDiag] transform.skip policy_disabled");
+        if (isCreateTweet) BHTAuthDiag(@"[NFBAuthDiag] transform.skip policy_disabled");
         return nil;
     }
     if (postingUserID.length == 0) {
-        if (isCreateTweet) NSLog(@"[NFBAuthDiag] transform.fail account_unavailable");
+        if (isCreateTweet) BHTAuthDiag(@"[NFBAuthDiag] transform.fail account_unavailable");
         return nil;
     }
 
@@ -221,7 +282,7 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request) {
 
     NSString *authToken = nil, *ct0 = nil;
     if (!BHTResolveWebCredentials(postingUserID, &authToken, &ct0)) {
-        if (isCreateTweet) NSLog(@"[NFBAuthDiag] transform.fail session_unavailable main_thread=%d", [NSThread isMainThread]);
+        if (isCreateTweet) BHTAuthDiag(@"[NFBAuthDiag] transform.fail session_unavailable main_thread=%d", [NSThread isMainThread]);
         return nil;
     }
 
@@ -240,12 +301,12 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request) {
     if (token.length) {
         [outgoing setValue:token forHTTPHeaderField:@"x-client-transaction-id"];
     } else if (isCreateTweet) {
-        NSLog(@"[NFBAuthDiag] transform.fail request_preparation");
+        BHTAuthDiag(@"[NFBAuthDiag] transform.fail request_preparation");
         return nil;
     }
 
     if (isCreateTweet) {
-        NSLog(@"[NFBAuthDiag] transform.success");
+        BHTAuthDiag(@"[NFBAuthDiag] transform.success");
         objc_setAssociatedObject(outgoing, WebPostingUIDKey, postingUserID,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -278,7 +339,7 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request) {
     NSInteger code = [task.response isKindOfClass:[NSHTTPURLResponse class]]
                          ? [(NSHTTPURLResponse*)task.response statusCode]
                          : 0;
-    NSLog(@"[NFBAuthDiag] task.completed http=%ld", (long)code);
+    BHTAuthDiag(@"[NFBAuthDiag] task.completed http=%ld", (long)code);
     // Only authentication failures invalidate CSRF. Rate limits and rejected tweet
     // contents should not force another session refresh. Ignore stale failures.
     if ((code == 401 || code == 403) && keepAlive.userID.length) {
@@ -303,7 +364,7 @@ void BHTWatchCreateTweetTask(id task, NSURLRequest* request) {
                   context:NULL];
     } @catch (__unused NSException* exception) {
         objc_setAssociatedObject(task, CreateTweetWatcherKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        NSLog(@"[NFBAuthDiag] task.observer_unavailable");
+        BHTAuthDiag(@"[NFBAuthDiag] task.observer_unavailable");
     }
 }
 
@@ -320,7 +381,7 @@ static BOOL replaceTaskRequest(NSURLSessionTask* task, NSURLRequest* request) {
 void BHTPrepareWebTaskForResume(NSURLSessionTask* task) {
     NSURLRequest* request = task.currentRequest ?: task.originalRequest;
     if (isCreateTweetURL(request.URL)) {
-        NSLog(@"[NFBAuthDiag] task.resume native_oauth=%d web_host=%d", requestUsesNativeOAuth(request), [request.URL.host.lowercaseString isEqualToString:@"x.com"]);
+        BHTAuthDiag(@"[NFBAuthDiag] task.resume native_oauth=%d web_host=%d", requestUsesNativeOAuth(request), [request.URL.host.lowercaseString isEqualToString:@"x.com"]);
         BHTWatchCreateTweetTask(task, request);
     }
     BOOL tonMediaDownload = isTonMediaDownload(request);
