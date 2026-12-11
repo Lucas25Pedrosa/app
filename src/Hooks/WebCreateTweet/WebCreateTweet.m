@@ -1,5 +1,6 @@
 #import "DeferredResume.h"
 #import "WebCreateTweetInternal.h"
+#import "NFBDiagnostic.h"
 
 static const void* WebPostingUIDKey = &WebPostingUIDKey;
 static const void* CreateTweetWatcherKey = &CreateTweetWatcherKey;
@@ -185,6 +186,7 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request, BOOL* sh
     }
 
     BOOL isCreateTweet = isCreateTweetURL(url);
+    if (isCreateTweet) NFBDiagEvent(@"post_attempt", 0);
     BOOL createTweetReroute = isCreateTweet && BHTNativeCreateTweetInterceptEnabled();
 
     NSString* postingUserID = postingUserIDFromRequest(request);
@@ -265,6 +267,8 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request, BOOL* sh
     NSInteger code = [task.response isKindOfClass:[NSHTTPURLResponse class]]
                          ? [(NSHTTPURLResponse*)task.response statusCode]
                          : 0;
+    NFBDiagEvent(@"post_http_status", code);
+    if (task.error) NFBDiagError(@"post_transport_error", task.error);
     // Only authentication failures invalidate CSRF. Rate limits and rejected tweet
     // contents should not force another session refresh. Ignore stale failures.
     if ((code == 401 || code == 403) && keepAlive.userID.length) {
