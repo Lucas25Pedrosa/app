@@ -1,4 +1,5 @@
 #import "WebCreateTweetInternal.h"
+#import "NFBDiagnostic.h"
 
 static WKWebView* WebHelperWebView = nil;
 static BOOL WebHelperReady = NO;
@@ -69,12 +70,14 @@ static void onHelperWebViewLoaded(WKWebView* webView);
 @end
 @implementation WebHelperDelegate
 - (void)webView:(WKWebView*)webView didFinishNavigation:(__unused WKNavigation*)navigation {
+    NFBDiagEvent(@"webview_navigation_finished", 0);
     onHelperWebViewLoaded(webView);
 }
 - (void)webView:(WKWebView*)webView
     didFailProvisionalNavigation:(__unused WKNavigation*)navigation
                        withError:(__unused NSError*)error {
     if (webView != WebHelperWebView) return;
+    NFBDiagError(@"webview_provisional_error", error);
     [webView stopLoading];
     [webView removeFromSuperview];
     webView.navigationDelegate = nil;
@@ -138,7 +141,9 @@ void BHTRefreshWebCookiesViaWebView(void) {
         dispatch_async(dispatch_get_main_queue(), ^{ BHTRefreshWebCookiesViaWebView(); });
         return;
     }
+    NFBDiagEvent(@"webview_refresh_called", 0);
     if (WebHelperWebView) {
+        NFBDiagEvent(@"webview_already_exists", 0);
         if (WebHelperReady &&
             (!cachedXTIDForKey(xtidKey(@"POST", BHTCreateTweetPath())).length ||
              !cachedXTIDForKey(xtidKey(@"POST", BHTCreateNoteTweetPath())).length)) {
@@ -147,9 +152,11 @@ void BHTRefreshWebCookiesViaWebView(void) {
         return;
     }
     if (WebHelperInFlight) {
+        NFBDiagEvent(@"webview_refresh_in_progress", 0);
         return;
     }
     WebHelperInFlight = YES;
+    NFBDiagEvent(@"webview_refresh_begin", 0);
 
     dispatch_async(dispatch_get_main_queue(), ^{
         BHTHarvestSharedCookies();
@@ -178,6 +185,7 @@ void BHTRefreshWebCookiesViaWebView(void) {
         [keyWindow addSubview:webView];
 
         seedHelperCookies(webView, ^{
+            NFBDiagEvent(@"webview_load_begin", 0);
             [webView
                 loadRequest:[NSURLRequest
                                 requestWithURL:[NSURL URLWithString:@"https://x.com/settings/account"]]];
