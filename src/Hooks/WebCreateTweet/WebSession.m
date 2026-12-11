@@ -1,4 +1,5 @@
 #import "WebCreateTweetInternal.h"
+#import "NFBDiagnostic.h"
 
 // Keep these web operation IDs authoritative for request rewriting and XTID prewarming.
 static NSString* const WebCreateTweetQueryID = @"l4hk8uVGvR-a8kzQ4nOhPA";
@@ -239,6 +240,7 @@ NSString* BHTCreateNoteTweetPath(void) {
 // MARK: - Prewarm
 
 void prewarmWebCookiesIfNeeded(void) {
+    NFBDiagEvent(@"prewarm_begin", 0);
     loadCookieLoginUsers();
     BOOL haveCookieLogin = NO;
     @synchronized(WebCookieLoginUserIDs) {
@@ -247,11 +249,13 @@ void prewarmWebCookiesIfNeeded(void) {
 
     if (!haveCookieLogin && !BHTNativeCreateTweetInterceptEnabled() &&
         ![BHTSettings boolForKey:@"show_account_location"]) {
+        NFBDiagEvent(@"prewarm_skipped", 0);
         return;
     }
 
     BHTRefreshWebCookiesViaWebView();
     BHTHarvestSharedCookies();
+    NFBDiagEvent(@"prewarm_return", 0);
 }
 
 // MARK: - Credential resolution
