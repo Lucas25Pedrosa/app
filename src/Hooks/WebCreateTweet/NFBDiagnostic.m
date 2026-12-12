@@ -15,6 +15,15 @@ static NSInteger NFBDiagReachability(void) {
     return ok ? (NSInteger)flags : -1;
 }
 
+NSInteger NFBDiagPostRoute(NSURLRequest *request) {
+    NSURL *url = request.URL;
+    if (![url.path hasSuffix:@"/CreateTweet"] && ![url.path hasSuffix:@"/CreateNoteTweet"]) return 0;
+    NSString *host = url.host.lowercaseString;
+    if ([host isEqualToString:@"api.twitter.com"]) return 1;
+    if ([host isEqualToString:@"x.com"]) return 2;
+    return 3;
+}
+
 // Only fixed event labels, numeric statuses, time and route flags are written.
 // No request/response content, URL, headers, account identifiers, IPs or cookies.
 void NFBDiagEvent(NSString *event, NSInteger value) {
@@ -30,7 +39,7 @@ void NFBDiagEvent(NSString *event, NSInteger value) {
             formatter = [NSISO8601DateFormatter new];
             formatter.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
             NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-            path = [documents stringByAppendingPathComponent:@"NFB-Diagnostics.log"];
+            path = [documents stringByAppendingPathComponent:@"NFB-Diagnostics-7.4.2.2.log"];
             if (path.length) {
                 NSFileManager *fm = NSFileManager.defaultManager;
                 [fm createDirectoryAtPath:documents withIntermediateDirectories:YES attributes:nil error:NULL];
@@ -63,7 +72,7 @@ void NFBDiagError(NSString *event, NSError *error) {
 
 __attribute__((constructor)) static void NFBDiagnosticsStart(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        NFBDiagEvent(@"process_start", 0);
+        NFBDiagEvent(@"process_start", 7422);
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
         [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(__unused NSNotification *note) {
             NFBDiagEvent(@"did_become_active", 0);
