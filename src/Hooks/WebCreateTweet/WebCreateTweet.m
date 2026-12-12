@@ -186,7 +186,7 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request, BOOL* sh
     }
 
     BOOL isCreateTweet = isCreateTweetURL(url);
-    if (isCreateTweet) NFBDiagEvent(@"post_attempt", 0);
+    if (isCreateTweet) NFBDiagEvent(@"post_attempt", NFBDiagPostRoute(request));
     BOOL createTweetReroute = isCreateTweet && BHTNativeCreateTweetInterceptEnabled();
 
     NSString* postingUserID = postingUserIDFromRequest(request);
@@ -198,9 +198,11 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request, BOOL* sh
     BOOL cookieReplication = nativeOAuth && isCookieLoginUserID(postingUserID);
 
     if (!createTweetReroute && !cookieReplication && !tonCredentialInjection) {
+        if (isCreateTweet) NFBDiagEvent(@"post_transform_not_applicable", 0);
         return nil;
     }
     if (postingUserID.length == 0) {
+        if (isCreateTweet) NFBDiagEvent(@"post_transform_missing_context", 0);
         return nil;
     }
 
@@ -210,6 +212,7 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request, BOOL* sh
     BOOL credentials = shouldWait ? BHTCachedWebCredentials(postingUserID, &authToken, &ct0, shouldWait)
                                   : BHTResolveWebCredentials(postingUserID, &authToken, &ct0);
     if (!credentials) {
+        if (isCreateTweet) NFBDiagEvent(@"post_session_unavailable", shouldWait && *shouldWait);
         return nil;
     }
 
@@ -226,15 +229,18 @@ NSMutableURLRequest* BHTWebRequestFromNativeSend(NSURLRequest* request, BOOL* sh
     // stay native and never need one.
     NSString* token = isWriteRequest(outgoing.URL) ? BHTTransactionIDForRequest(outgoing, shouldWait) : nil;
     if (shouldWait && *shouldWait) {
+        if (isCreateTweet) NFBDiagEvent(@"post_transform_deferred", 1);
         return nil;
     }
     if (token.length) {
         [outgoing setValue:token forHTTPHeaderField:@"x-client-transaction-id"];
     } else if (isCreateTweet) {
+        NFBDiagEvent(@"post_transform_incomplete", 0);
         return nil;
     }
 
     if (isCreateTweet) {
+        NFBDiagEvent(@"post_transform_complete", NFBDiagPostRoute(outgoing));
         objc_setAssociatedObject(outgoing, WebPostingUIDKey, postingUserID,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
