@@ -2,6 +2,7 @@
 #import "../HookHelpers.h"
 #import "DeferredResume.h"
 #import "TweetResponse.h"
+#import "NFBDiagnostic.h"
 
 %hook T1WebViewController
 - (id)initWithRootURL:(NSURL*)rootURL
@@ -66,6 +67,11 @@
                                  source:(NSInteger)source
                                    data:(NSData*)data
                      temporarySavedFile:(id)temporarySavedFile {
+    if (NFBDiagPostRoute(request)) {
+        NFBDiagEvent(@"post_response_route", NFBDiagPostRoute(request));
+        if ([response isKindOfClass:[NSHTTPURLResponse class]])
+            NFBDiagEvent(@"post_response_http", [(NSHTTPURLResponse*)response statusCode]);
+    }
     return %orig(request, response, source, BHTAdaptWebTweetResponse(data, request.URL), temporarySavedFile);
 }
 
@@ -73,6 +79,8 @@
 
 %hook NSURLSessionTask
 - (void)resume {
+    NSInteger route = NFBDiagPostRoute(self.currentRequest ?: self.originalRequest);
+    if (route) NFBDiagEvent(@"post_resume_route", route);
     BHTPrepareWebTaskForResume(self);
     if (!BHTHandleDeferredResume(self, ^{ %orig; })) {
         %orig;
@@ -91,6 +99,10 @@
 - (NSURLSessionDataTask*)dataTaskWithRequest:(NSURLRequest*)request {
     BOOL shouldWait = NO;
     NSMutableURLRequest* outgoing = BHTWebRequestFromNativeSend(request, &shouldWait);
+    if (NFBDiagPostRoute(request)) {
+        NFBDiagEvent(@"post_task_selected_route", NFBDiagPostRoute(outgoing ?: request));
+        NFBDiagEvent(@"post_task_wait", shouldWait);
+    }
     NSURLSessionDataTask* task = %orig(outgoing ?: request);
     if (shouldWait) {
         BHTDeferWebRewrite(task, request);
@@ -103,6 +115,10 @@
                            completionHandler:(id)completionHandler {
     BOOL shouldWait = NO;
     NSMutableURLRequest* outgoing = BHTWebRequestFromNativeSend(request, &shouldWait);
+    if (NFBDiagPostRoute(request)) {
+        NFBDiagEvent(@"post_task_selected_route", NFBDiagPostRoute(outgoing ?: request));
+        NFBDiagEvent(@"post_task_wait", shouldWait);
+    }
     NSURLSessionDataTask* task = %orig(outgoing ?: request, completionHandler);
     if (shouldWait) {
         BHTDeferWebRewrite(task, request);
@@ -115,6 +131,10 @@
                                     delegate:(id)delegate {
     BOOL shouldWait = NO;
     NSMutableURLRequest* outgoing = BHTWebRequestFromNativeSend(request, &shouldWait);
+    if (NFBDiagPostRoute(request)) {
+        NFBDiagEvent(@"post_task_selected_route", NFBDiagPostRoute(outgoing ?: request));
+        NFBDiagEvent(@"post_task_wait", shouldWait);
+    }
     NSURLSessionDataTask* task = %orig(outgoing ?: request, delegate);
     if (shouldWait) {
         BHTDeferWebRewrite(task, request);
@@ -128,6 +148,10 @@
                                delegateQueue:(NSOperationQueue*)delegateQueue {
     BOOL shouldWait = NO;
     NSMutableURLRequest* outgoing = BHTWebRequestFromNativeSend(request, &shouldWait);
+    if (NFBDiagPostRoute(request)) {
+        NFBDiagEvent(@"post_task_selected_route", NFBDiagPostRoute(outgoing ?: request));
+        NFBDiagEvent(@"post_task_wait", shouldWait);
+    }
     NSURLSessionDataTask* task = %orig(outgoing ?: request, delegate, delegateQueue);
     if (shouldWait) {
         BHTDeferWebRewrite(task, request);
@@ -139,6 +163,10 @@
 - (NSURLSessionUploadTask*)uploadTaskWithRequest:(NSURLRequest*)request fromData:(NSData*)bodyData {
     BOOL shouldWait = NO;
     NSMutableURLRequest* outgoing = BHTWebRequestFromNativeSend(request, &shouldWait);
+    if (NFBDiagPostRoute(request)) {
+        NFBDiagEvent(@"post_task_selected_route", NFBDiagPostRoute(outgoing ?: request));
+        NFBDiagEvent(@"post_task_wait", shouldWait);
+    }
     NSURLSessionUploadTask* task = %orig(outgoing ?: request, bodyData);
     if (shouldWait) {
         BHTDeferWebRewrite(task, request);
@@ -150,6 +178,10 @@
 - (NSURLSessionUploadTask*)uploadTaskWithRequest:(NSURLRequest*)request fromFile:(NSURL*)fileURL {
     BOOL shouldWait = NO;
     NSMutableURLRequest* outgoing = BHTWebRequestFromNativeSend(request, &shouldWait);
+    if (NFBDiagPostRoute(request)) {
+        NFBDiagEvent(@"post_task_selected_route", NFBDiagPostRoute(outgoing ?: request));
+        NFBDiagEvent(@"post_task_wait", shouldWait);
+    }
     NSURLSessionUploadTask* task = %orig(outgoing ?: request, fileURL);
     if (shouldWait) {
         BHTDeferWebRewrite(task, request);
@@ -161,6 +193,10 @@
 - (NSURLSessionUploadTask*)uploadTaskWithStreamedRequest:(NSURLRequest*)request {
     BOOL shouldWait = NO;
     NSMutableURLRequest* outgoing = BHTWebRequestFromNativeSend(request, &shouldWait);
+    if (NFBDiagPostRoute(request)) {
+        NFBDiagEvent(@"post_task_selected_route", NFBDiagPostRoute(outgoing ?: request));
+        NFBDiagEvent(@"post_task_wait", shouldWait);
+    }
     NSURLSessionUploadTask* task = %orig(outgoing ?: request);
     if (shouldWait) {
         BHTDeferWebRewrite(task, request);
