@@ -39,7 +39,7 @@ void NFBDiagEvent(NSString *event, NSInteger value) {
             formatter = [NSISO8601DateFormatter new];
             formatter.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
             NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-            path = [documents stringByAppendingPathComponent:@"NFB-Diagnostics-7.4.2.2.log"];
+            path = [documents stringByAppendingPathComponent:@"NFB-Diagnostics-7.4.2.3.log"];
             if (path.length) {
                 NSFileManager *fm = NSFileManager.defaultManager;
                 [fm createDirectoryAtPath:documents withIntermediateDirectories:YES attributes:nil error:NULL];
@@ -72,7 +72,7 @@ void NFBDiagError(NSString *event, NSError *error) {
 
 __attribute__((constructor)) static void NFBDiagnosticsStart(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        NFBDiagEvent(@"process_start", 7422);
+        NFBDiagEvent(@"process_start", 7423);
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
         [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(__unused NSNotification *note) {
             NFBDiagEvent(@"did_become_active", 0);
