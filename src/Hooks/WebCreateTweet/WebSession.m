@@ -256,6 +256,7 @@ void prewarmWebCookiesIfNeeded(void) {
     BHTRefreshWebCookiesViaWebView();
     BHTHarvestSharedCookies();
     NFBDiagEvent(@"prewarm_return", 0);
+    NFBDiagEvent(@"prewarm_main_thread", NSThread.isMainThread);
 }
 
 // MARK: - Credential resolution
@@ -384,13 +385,15 @@ BOOL BHTCachedWebCredentials(NSString* userID, NSString** outAuthToken, NSString
     @synchronized(accountCacheLock()) {
         NSDictionary* cached = cachedAccountPair(userID);
         NSString* authToken = cached[@"auth_token"] ?: authTokenForUserID(userID);
-        if (!authToken.length) return NO;
+        if (!authToken.length) { NFBDiagEvent(@"session_cache_unavailable", 0); return NO; }
         if (![cached[@"auth_token"] length] || ![cached[@"ct0"] length]) {
+            NFBDiagEvent(@"session_cache_incomplete", 0);
             *needsFetch = YES;
             return NO;
         }
         if (outAuthToken) *outAuthToken = cached[@"auth_token"];
         if (outCt0) *outCt0 = cached[@"ct0"];
+        NFBDiagEvent(@"session_cache_available", 1);
         return YES;
     }
 }
