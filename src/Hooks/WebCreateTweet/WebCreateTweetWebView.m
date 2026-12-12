@@ -200,6 +200,7 @@ static void onHelperWebViewLoaded(WKWebView* webView) {
     [webView.configuration.websiteDataStore.httpCookieStore
         getAllCookies:^(NSArray<NSHTTPCookie*>* cookies) {
             BHTStoreWebCookies(cookies);
+            NFBDiagEvent(@"webview_storage_callback", 1);
         }];
 
     NSString* script = nil;
@@ -208,13 +209,16 @@ static void onHelperWebViewLoaded(WKWebView* webView) {
         script = [NSString stringWithContentsOfURL:scriptURL encoding:NSUTF8StringEncoding error:nil];
     }
     if (script.length == 0) {
+        NFBDiagEvent(@"webview_script_missing", 0);
         return;
     }
 
     [webView evaluateJavaScript:script
               completionHandler:^(__unused id result, __unused NSError* error) {
+                  if (error) NFBDiagError(@"webview_script_error", error);
                   if (error || webView != WebHelperWebView) return;
                   WebHelperReady = YES;
+                  NFBDiagEvent(@"webview_ready", 1);
                   prewarmCreateTweetXTID();
                   serveXTIDWaiters();
               }];
