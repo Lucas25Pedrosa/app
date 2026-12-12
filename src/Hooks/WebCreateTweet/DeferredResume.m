@@ -1,4 +1,5 @@
 #import "DeferredResume.h"
+#import "NFBDiagnostic.h"
 #import <objc/runtime.h>
 
 @interface BHTPendingResume : NSObject
@@ -27,6 +28,7 @@ void BHTDeferResume(NSURLSessionTask* task, BHTDeferredRewrite rewrite) {
     if (!task || !rewrite || objc_getAssociatedObject(task, PendingResumeKey)) {
         return;
     }
+    if (NFBDiagPostRoute(task.originalRequest)) NFBDiagEvent(@"post_deferred_registered", task.state);
     BHTPendingResume* pending = [BHTPendingResume new];
     pending.rewrite = rewrite;
     objc_setAssociatedObject(task, PendingResumeKey, pending, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -63,10 +65,14 @@ BOOL BHTHandleDeferredResume(NSURLSessionTask* task, void (^resume)(void)) {
     }
 
     dispatch_async(rewriteQueue(), ^{
+        NSInteger route = NFBDiagPostRoute(task.originalRequest);
+        if (route) NFBDiagEvent(@"post_deferred_begin", task.state);
         if (task.state == NSURLSessionTaskStateSuspended) {
             NSURLRequest* outgoing = rewrite(task.originalRequest);
+            if (route) NFBDiagEvent(@"post_deferred_result_route", NFBDiagPostRoute(outgoing));
             if (outgoing && task.state == NSURLSessionTaskStateSuspended) {
-                BHTReplaceTaskRequest(task, outgoing);
+                BOOL replaced = BHTReplaceTaskRequest(task, outgoing);
+                if (route) NFBDiagEvent(@"post_deferred_replace_result", replaced);
             }
         }
         void (^start)(void);
@@ -77,6 +83,7 @@ BOOL BHTHandleDeferredResume(NSURLSessionTask* task, void (^resume)(void)) {
         }
         // cancelled while we were waiting
         if (start && task.state == NSURLSessionTaskStateSuspended) {
+            if (route) NFBDiagEvent(@"post_deferred_resume_route", NFBDiagPostRoute(task.currentRequest ?: task.originalRequest));
             start();
         }
     });
