@@ -4,6 +4,7 @@
 static WKWebView* WebHelperWebView = nil;
 static BOOL WebHelperReady = NO;
 static BOOL WebHelperInFlight = NO;
+static NSUInteger WebHelperRecoveryCount = 0;
 
 static NSMutableDictionary<NSString*, NSString*>* WebXTIDByPath = nil;
 static NSMutableSet<NSString*>* WebXTIDInFlightKeys = nil;
@@ -66,6 +67,44 @@ static BOOL waitUntil(BOOL (^ready)(void), void (^kick)(void), NSTimeInterval ma
 
 static void onHelperWebViewLoaded(WKWebView* webView);
 
+// Recover the WebKit lifecycle once per process, never retry a rejected post.
+static void resetHelperAfterFailure(WKWebView* webView, BOOL recover) {
+    if (webView != WebHelperWebView) return;
+    webView.navigationDelegate = nil;
+    [webView stopLoading];
+    [webView removeFromSuperview];
+    WebHelperWebView = nil;
+    WebHelperReady = NO;
+    WebHelperInFlight = NO;
+    if (!recover || WebHelperRecoveryCount >= 1) {
+        NFBDiagEvent(@"webview_recovery_not_scheduled", 0);
+        return;
+    }
+    WebHelperRecoveryCount++;
+    NFBDiagEvent(@"webview_recovery_scheduled", WebHelperRecoveryCount);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!WebHelperWebView && !WebHelperInFlight) {
+            NFBDiagEvent(@"webview_recovery_begin", 1);
+            BHTRefreshWebCookiesViaWebView();
+        }
+    });
+}
+
+static BOOL isTransientNavigationError(NSError* error) {
+    if (![error.domain isEqualToString:NSURLErrorDomain]) return NO;
+    switch (error.code) {
+        case NSURLErrorTimedOut:
+        case NSURLErrorNetworkConnectionLost:
+        case NSURLErrorNotConnectedToInternet:
+        case NSURLErrorCannotConnectToHost:
+        case NSURLErrorCannotFindHost:
+            return YES;
+        default:
+            return NO;
+    }
+}
+
 @interface WebHelperDelegate : NSObject <WKNavigationDelegate>
 @end
 @implementation WebHelperDelegate
@@ -78,12 +117,18 @@ static void onHelperWebViewLoaded(WKWebView* webView);
                        withError:(__unused NSError*)error {
     if (webView != WebHelperWebView) return;
     NFBDiagError(@"webview_provisional_error", error);
-    [webView stopLoading];
-    [webView removeFromSuperview];
-    webView.navigationDelegate = nil;
-    WebHelperWebView = nil;
-    WebHelperReady = NO;
-    WebHelperInFlight = NO;
+    resetHelperAfterFailure(webView, isTransientNavigationError(error));
+}
+- (void)webView:(WKWebView*)webView didFailNavigation:(__unused WKNavigation*)navigation
+      withError:(NSError*)error {
+    if (webView != WebHelperWebView) return;
+    NFBDiagError(@"webview_navigation_error", error);
+    resetHelperAfterFailure(webView, isTransientNavigationError(error));
+}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView*)webView {
+    if (webView != WebHelperWebView) return;
+    NFBDiagEvent(@"webview_process_terminated", 1);
+    resetHelperAfterFailure(webView, YES);
 }
 @end
 
@@ -185,6 +230,10 @@ void BHTRefreshWebCookiesViaWebView(void) {
         [keyWindow addSubview:webView];
 
         seedHelperCookies(webView, ^{
+            if (webView != WebHelperWebView) {
+                NFBDiagEvent(@"webview_stale_load_callback", 1);
+                return;
+            }
             NFBDiagEvent(@"webview_load_begin", 0);
             [webView
                 loadRequest:[NSURLRequest
@@ -196,9 +245,14 @@ void BHTRefreshWebCookiesViaWebView(void) {
 static void onHelperWebViewLoaded(WKWebView* webView) {
     if (webView != WebHelperWebView) return;
     WebHelperInFlight = NO;
+    WebHelperReady = NO;
 
     [webView.configuration.websiteDataStore.httpCookieStore
         getAllCookies:^(NSArray<NSHTTPCookie*>* cookies) {
+            if (webView != WebHelperWebView) {
+                NFBDiagEvent(@"webview_stale_storage_callback", 1);
+                return;
+            }
             BHTStoreWebCookies(cookies);
             NFBDiagEvent(@"webview_storage_callback", 1);
         }];
@@ -216,7 +270,14 @@ static void onHelperWebViewLoaded(WKWebView* webView) {
     [webView evaluateJavaScript:script
               completionHandler:^(__unused id result, __unused NSError* error) {
                   if (error) NFBDiagError(@"webview_script_error", error);
-                  if (error || webView != WebHelperWebView) return;
+                  if (webView != WebHelperWebView) return;
+                  if (error) {
+                      if ([error.domain isEqualToString:WKErrorDomain] &&
+                          error.code == WKErrorWebContentProcessTerminated) {
+                          resetHelperAfterFailure(webView, YES);
+                      }
+                      return;
+                  }
                   WebHelperReady = YES;
                   NFBDiagEvent(@"webview_ready", 1);
                   prewarmCreateTweetXTID();
@@ -283,6 +344,8 @@ static void refreshXTIDForMethodPath(NSString* method, NSString* path) {
                            BOOL ok = [result isKindOfClass:[NSString class]] &&
                                      [(NSString*)result length] > 10 &&
                                      ![(NSString*)result hasPrefix:@"ERR:"];
+                           NFBDiagEvent(@"webview_async_script_result", ok ? 1 : 0);
+                           if (error) NFBDiagError(@"webview_async_script_error", error);
                            @synchronized(xtidLock()) {
                                [WebXTIDInFlightKeys removeObject:key];
                                if (ok) {
@@ -364,6 +427,7 @@ NSString* BHTTransactionIDForRequest(NSURLRequest* request, BOOL* shouldWait) {
         WebXTIDWaiters[key] = @[method, url.path];
     }
 
+    NFBDiagEvent(@"post_helper_wait_begin", 0);
     BOOL got = waitUntil(
         ^BOOL {
             return cachedXTIDForKey(key).length > 0;
@@ -375,6 +439,7 @@ NSString* BHTTransactionIDForRequest(NSURLRequest* request, BOOL* shouldWait) {
             WebXTIDGiveUpUntil = CFAbsoluteTimeGetCurrent() + XTIDGiveUpCooldown;
         }
     }
+    NFBDiagEvent(@"post_helper_wait_result", got ? 1 : 0);
     return cachedXTIDForKey(key);
 }
 
