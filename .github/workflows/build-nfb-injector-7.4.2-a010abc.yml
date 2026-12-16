@@ -1,0 +1,106 @@
+name: Build NeoFreeBird 7.4.2 (a010abc) Profile Toggle
+
+on:
+  push:
+    branches:
+      - build-neofreebird-7.4.2-a010abc-date-toggle
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      THEOS: ${{ github.workspace }}/theos
+      BUILD_DIR: ${{ github.workspace }}/ffmpeg-build
+    steps:
+      - name: Checkout updated fork
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Install build tools
+        run: |
+          brew install make dpkg ldid clang-format
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Checkout Theos
+        uses: actions/checkout@v6
+        with:
+          repository: theos/theos
+          ref: master
+          path: theos
+          submodules: recursive
+
+      - name: Use installed iOS SDK
+        run: |
+          SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          mkdir -p "$THEOS/sdks"
+          ln -s "$SDK_PATH" "$THEOS/sdks/iPhoneOS${SDK_VER}.sdk"
+          sed -i '' "s/^TARGET :=.*$/TARGET := iphone:clang:${SDK_VER}:15.0/" Makefile
+          echo "Using iOS SDK ${SDK_VER}"
+
+      - name: Verify official base and run upstream tests
+        run: |
+          test "$(git rev-parse HEAD^^^2)" = a010abc91825cf4586721a849d1457318af53aa0
+          test "$(sed -n 's/^Version: //p' control)" = 7.4.2
+          grep -Fx 'NFB_COMMIT := a010abc' Makefile
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = cc27e488e493cac4a24e785f8dc670d15ca90120
+          bash format.sh
+          git diff -- src
+          bash format.sh --check
+          bash test.sh
+          sed -n '/^@implementation ProfilesSettingsViewController/,$p' src/Settings/Pages/ProfilesSettingsViewController.m > "$RUNNER_TEMP/ControllerMethods.inc"
+          xcrun --sdk macosx clang -fobjc-arc -fblocks -Isrc -I"$RUNNER_TEMP" -framework Foundation tests/ProfileToggleTests.m -o "$RUNNER_TEMP/test-toggle"
+          "$RUNNER_TEMP/test-toggle"
+          xcrun --sdk macosx clang -fobjc-arc -Wno-incomplete-implementation -Isrc -framework Foundation \
+            tests/ProfileDatePickerTests.m src/Hooks/Profile/AccountCreationDate.m -o "$RUNNER_TEMP/test-date"
+          "$RUNNER_TEMP/test-date"
+
+      - name: Build rootfull package
+        run: ./build.sh --rootfull
+
+      - name: Prepare Injector ZIP
+        run: |
+          set -euo pipefail
+          PKG="$(find packages -maxdepth 1 -type f -name '*.deb' -print -quit)"
+          test -n "$PKG"
+          mkdir -p "$RUNNER_TEMP/nfb-unpacked" output/addons/x/dylib output/addons/x/bundle
+          dpkg-deb -x "$PKG" "$RUNNER_TEMP/nfb-unpacked"
+          BHT="$(find "$RUNNER_TEMP/nfb-unpacked" -name BHTwitter.dylib -type f -print -quit)"
+          FLEX="$(find "$RUNNER_TEMP/nfb-unpacked" -name libbhFLEX.dylib -type f -print -quit)"
+          BUNDLE="$(find "$RUNNER_TEMP/nfb-unpacked" -name BHTwitter.bundle -type d -print -quit)"
+          test -s "$BHT" && test -s "$FLEX" && test -d "$BUNDLE"
+          cp "$BHT" output/addons/x/dylib/BHTwitter.dylib
+          cp "$FLEX" output/addons/x/dylib/libbhFLEX.dylib
+          test "$(find output/addons/x/dylib -type f | wc -l | tr -d ' ')" -eq 2
+          test -f "$BUNDLE/pt-BR.lproj/RenameOverrides.strings"
+          for locale in en pt-BR pt-PT; do
+            test "$(grep -c '^"[^"]*" *=' "$BUNDLE/$locale.lproj/Localizable.strings")" -eq 373
+            test "$(grep -c '^"ACCOUNT_CREATION_DATE_' "$BUNDLE/$locale.lproj/Localizable.strings")" -eq 11
+            test "$(grep -c '^"PROFILE_DATE_STYLE_' "$BUNDLE/$locale.lproj/Localizable.strings")" -eq 2
+            test "$(grep -c '^"CUSTOM_REFRESH_' "$BUNDLE/$locale.lproj/Localizable.strings")" -eq 4
+          done
+          OUT="$(pwd)/output/addons/x/bundle/BHTwitter.bundle.zip"
+          (cd "$(dirname "$BUNDLE")" && zip -qyr "$OUT" BHTwitter.bundle)
+          (cd output && zip -qyr ../NeoFreeBird_7.4.2_a010abc_Stable.zip addons)
+          strings "$BHT" > "$RUNNER_TEMP/symbols.txt"
+          grep -F 'showProfileDatePicker' "$RUNNER_TEMP/symbols.txt"
+          grep -F 'profile_date_style' "$RUNNER_TEMP/symbols.txt"
+          grep -F 'a010abc' "$RUNNER_TEMP/symbols.txt"
+          grep -F 'NeoFreeBird v7.4.2' "$RUNNER_TEMP/symbols.txt"
+          git hash-object output/addons/x/dylib/* output/addons/x/bundle/*
+          shasum -a 256 output/addons/x/dylib/* output/addons/x/bundle/*
+          unzip -l NeoFreeBird_7.4.2_a010abc_Stable.zip
+
+      - name: Upload packaged binaries
+        uses: actions/upload-artifact@v6
+        with:
+          name: NeoFreeBird_7.4.2_a010abc_Stable
+          path: NeoFreeBird_7.4.2_a010abc_Stable.zip
+          if-no-files-found: error
