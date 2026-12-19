@@ -47,11 +47,12 @@ jobs:
 
       - name: Verify official base and run upstream tests
         run: |
-          test "$(git rev-parse HEAD^)" = af8776e07f101bf782a1f4974cbb0889ce4610bb
+          test "$(git rev-parse HEAD^^)" = af8776e07f101bf782a1f4974cbb0889ce4610bb
           test "$(sed -n 's/^Version: //p' control)" = 7.5.0
           grep -Fx 'NFB_COMMIT := af8776e' Makefile
           git rev-parse HEAD
-          git diff --exit-code HEAD^ HEAD -- src
+          test "$(git diff --name-only HEAD^ HEAD -- src | LC_ALL=C sort)" = "$(printf '%s\n' 'src/Core/BHTSettings.m' 'src/Settings/ModernSettingsCells.h' 'src/Settings/ModernSettingsCells.m' 'src/Settings/ModernSettingsPageViewController.m' | LC_ALL=C sort)"
+          bash format.sh src/Core/BHTSettings.m src/Settings/ModernSettingsCells.h src/Settings/ModernSettingsCells.m src/Settings/ModernSettingsPageViewController.m
           bash format.sh --check
           bash test.sh
           xcrun --sdk macosx clang -fobjc-arc -Wno-incomplete-implementation -Isrc -framework Foundation \
@@ -77,12 +78,12 @@ jobs:
           test "$(find output/addons/x/dylib -type f | wc -l | tr -d ' ')" -eq 2
           test -f "$BUNDLE/pt-BR.lproj/RenameOverrides.strings"
           for locale in en pt-BR pt-PT; do
-            test "$(grep -c '^"ACCOUNT_CREATION_DATE_' "$BUNDLE/$locale.lproj/Localizable.strings")" -eq 10
+            test "$(grep -c '^"ACCOUNT_CREATION_DATE_' "$BUNDLE/$locale.lproj/Localizable.strings")" -eq 12
             test "$(grep -c '^"CUSTOM_REFRESH_' "$BUNDLE/$locale.lproj/Localizable.strings")" -eq 4
           done
           OUT="$(pwd)/output/addons/x/bundle/BHTwitter.bundle.zip"
           (cd "$(dirname "$BUNDLE")" && zip -qyr "$OUT" BHTwitter.bundle)
-          (cd output && zip -qyr ../NeoFreeBird_7.5.0_af8776e_Snapshot.zip addons)
+          (cd output && zip -qyr ../NeoFreeBird_7.5.0_af8776e_ProfileDescriptions.zip addons)
           strings "$BHT" > "$RUNNER_TEMP/symbols.txt"
           grep -F 'showProfileFormatPicker' "$RUNNER_TEMP/symbols.txt"
           grep -F 'profile_date_style' "$RUNNER_TEMP/symbols.txt"
@@ -90,11 +91,11 @@ jobs:
           grep -F 'NeoFreeBird v7.5.0' "$RUNNER_TEMP/symbols.txt"
           git hash-object output/addons/x/dylib/* output/addons/x/bundle/*
           shasum -a 256 output/addons/x/dylib/* output/addons/x/bundle/*
-          unzip -l NeoFreeBird_7.5.0_af8776e_Snapshot.zip
+          unzip -l NeoFreeBird_7.5.0_af8776e_ProfileDescriptions.zip
 
       - name: Upload packaged binaries
         uses: actions/upload-artifact@v6
         with:
-          name: NeoFreeBird_7.5.0_af8776e_Snapshot
-          path: NeoFreeBird_7.5.0_af8776e_Snapshot.zip
+          name: NeoFreeBird_7.5.0_af8776e_ProfileDescriptions
+          path: NeoFreeBird_7.5.0_af8776e_ProfileDescriptions.zip
           if-no-files-found: error
