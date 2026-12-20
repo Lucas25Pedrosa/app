@@ -34,6 +34,14 @@
 </div>
 <br>
 
+## Maintaining this fork
+
+The default branch here is `v7`. Links to `NeoFreeBird/app` refer to upstream. When reporting a difference, include the fork commit, the X app version and the language selected on the device.
+
+- **Translations.** Start with the [translation guide](docs/TRANSLATING.md). Compare the affected locale with the [English strings](layout/Library/Application%20Support/BHT/BHTwitter.bundle/en.lproj/Localizable.strings) and check the [localization validator](check_localization.py). Preserve format specifiers and escaped line breaks.
+- **Build provenance.** The [build](.github/workflows/build.yml), [release](.github/workflows/release.yml) and [rebranding](.github/workflows/rebrand.yml) workflows serve different purposes. Link to the exact run when sharing a test result.
+- **Date and time reports.** Include the time zone, 12- or 24-hour preference and one expected and actual timestamp. Redact account details and post contents.
+
 # Opening the settings
 
 Hold down the Twitter/X icon at the top of the main feed (the home timeline). The NeoFreeBird settings page opens.
