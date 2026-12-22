@@ -1,0 +1,101 @@
+name: Build NeoFreeBird 7.5.0 (b549ac7) Snapshot
+
+on:
+  push:
+    branches:
+      - build-neofreebird-7.5.0-b549ac7-verified
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      THEOS: ${{ github.workspace }}/theos
+      BUILD_DIR: ${{ github.workspace }}/ffmpeg-build
+    steps:
+      - name: Checkout updated fork
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Install build tools
+        run: |
+          brew install make dpkg ldid clang-format
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Checkout Theos
+        uses: actions/checkout@v6
+        with:
+          repository: theos/theos
+          ref: master
+          path: theos
+          submodules: recursive
+
+      - name: Use installed iOS SDK
+        run: |
+          SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          mkdir -p "$THEOS/sdks"
+          ln -s "$SDK_PATH" "$THEOS/sdks/iPhoneOS${SDK_VER}.sdk"
+          sed -i '' "s/^TARGET :=.*$/TARGET := iphone:clang:${SDK_VER}:15.0/" Makefile deps/flex/Makefile
+          echo "Using iOS SDK ${SDK_VER}"
+
+      - name: Verify official base and run upstream tests
+        run: |
+          test "$(git rev-parse HEAD^)" = b549ac77991b598660bf8ff54322862ad5a769e9
+          test "$(sed -n 's/^Version: //p' control)" = 7.5.0
+          grep -Fx 'NFB_COMMIT := b549ac7' Makefile
+          git rev-parse HEAD
+          test "$(git diff --name-only HEAD^ HEAD -- src | LC_ALL=C sort)" = "$(printf '%s\n' 'src/Core/BHTSettings.m' 'src/Settings/ModernSettingsCells.h' 'src/Settings/ModernSettingsCells.m' 'src/Settings/ModernSettingsPageViewController.m' | LC_ALL=C sort)"
+          bash format.sh src/Core/BHTSettings.m src/Settings/ModernSettingsCells.h src/Settings/ModernSettingsCells.m src/Settings/ModernSettingsPageViewController.m
+          bash format.sh --check
+          bash test.sh
+          xcrun --sdk macosx clang -fobjc-arc -Wno-incomplete-implementation -Isrc -framework Foundation \
+            tests/ProfileDatePickerTests.m src/Hooks/Profile/AccountCreationDate.m -o "$RUNNER_TEMP/test-date"
+          "$RUNNER_TEMP/test-date"
+
+      - name: Build rootfull package
+        run: ./build.sh --rootfull
+
+      - name: Prepare Injector ZIP
+        run: |
+          set -euxo pipefail
+          PKG="$(find packages -maxdepth 1 -type f -name '*.deb' -print -quit)"
+          test -n "$PKG"
+          mkdir -p "$RUNNER_TEMP/nfb-unpacked" output/addons/x/dylib output/addons/x/bundle
+          dpkg-deb -x "$PKG" "$RUNNER_TEMP/nfb-unpacked"
+          BHT="$(find "$RUNNER_TEMP/nfb-unpacked" -name BHTwitter.dylib -type f -print -quit)"
+          FLEX="$(find "$RUNNER_TEMP/nfb-unpacked" -name libbhFLEX.dylib -type f -print -quit)"
+          BUNDLE="$(find "$RUNNER_TEMP/nfb-unpacked" -name BHTwitter.bundle -type d -print -quit)"
+          test -s "$BHT" && test -s "$FLEX" && test -d "$BUNDLE"
+          cp "$BHT" output/addons/x/dylib/BHTwitter.dylib
+          cp "$FLEX" output/addons/x/dylib/libbhFLEX.dylib
+          test "$(find output/addons/x/dylib -type f | wc -l | tr -d ' ')" -eq 2
+          test -f "$BUNDLE/pt-BR.lproj/RenameOverrides.strings"
+          for locale in en pt-BR pt-PT; do
+            test "$(grep -c '^"ACCOUNT_CREATION_DATE_' "$BUNDLE/$locale.lproj/Localizable.strings")" -eq 12
+            test "$(grep -c '^"CUSTOM_REFRESH_' "$BUNDLE/$locale.lproj/Localizable.strings")" -eq 4
+          done
+          OUT="$(pwd)/output/addons/x/bundle/BHTwitter.bundle.zip"
+          (cd "$(dirname "$BUNDLE")" && zip -qyr "$OUT" BHTwitter.bundle)
+          (cd output && zip -qyr ../NeoFreeBird_7.5.0_b549ac7_ProfileDescriptions.zip addons)
+          strings "$BHT" > "$RUNNER_TEMP/symbols.txt"
+          grep -F 'showProfileFormatPicker' "$RUNNER_TEMP/symbols.txt"
+          grep -F 'profile_date_style' "$RUNNER_TEMP/symbols.txt"
+          grep -F 'b549ac7' "$RUNNER_TEMP/symbols.txt"
+          grep -F 'NeoFreeBird v7.5.0' "$RUNNER_TEMP/symbols.txt"
+          git hash-object output/addons/x/dylib/* output/addons/x/bundle/*
+          shasum -a 256 output/addons/x/dylib/* output/addons/x/bundle/*
+          unzip -l NeoFreeBird_7.5.0_b549ac7_ProfileDescriptions.zip
+
+      - name: Upload packaged binaries
+        uses: actions/upload-artifact@v6
+        with:
+          name: NeoFreeBird_7.5.0_b549ac7_ProfileDescriptions
+          path: NeoFreeBird_7.5.0_b549ac7_ProfileDescriptions.zip
+          if-no-files-found: error

@@ -6,7 +6,7 @@ TWEAK_NAME = BHTwitter
 
 NFB_NAME := $(shell sed -n 's/^Name: //p' control)
 NFB_VERSION := $(shell sed -n 's/^Version: //p' control)
-NFB_COMMIT := $(shell git rev-parse --short HEAD)
+NFB_COMMIT := b549ac7
 
 BHTwitter_FILES = $(shell find src \( -name '*.x' -o -name '*.m' \) | sort)
 BHTwitter_FRAMEWORKS = UIKit Foundation AVFoundation AVKit CoreMotion GameController VideoToolbox Accelerate CoreMedia CoreVideo CoreImage CoreGraphics CoreText ImageIO Photos CoreServices SystemConfiguration SafariServices Security QuartzCore WebKit SceneKit UniformTypeIdentifiers
@@ -16,9 +16,9 @@ BHTwitter_CFLAGS = -Isrc -Ideps/ffmpeg-kit-next/build -fobjc-arc -Wno-deprecated
 include $(THEOS_MAKE_PATH)/tweak.mk
 
 ifdef SIDELOADED
-SUBPROJECTS += deps/flex deps/zxPluginsInject/upstream deps/CallessKit
+SUBPROJECTS += deps/flex deps/zxPluginsInject/upstream
 else
-SUBPROJECTS += deps/flex deps/CallessKit
+SUBPROJECTS += deps/flex
 endif
 
 include $(THEOS_MAKE_PATH)/aggregate.mk
